@@ -170,6 +170,7 @@ class IClassProAPIClient:
         *,
         json_body: Optional[dict] = None,
         params: Optional[dict] = None,
+        exact_amounts: bool = False,
     ) -> Any:
         if not self.token:
             self.login()
@@ -188,15 +189,13 @@ class IClassProAPIClient:
                 msg = resp.text or resp.reason
             raise IClassProAPIError(f"HTTP {resp.status_code}: {msg}")
         # Preserve the exact JSON amount used by the checkout guard.
-        body = (
-            resp.json(parse_float=Decimal)
-            if path.startswith("/validate-cart/")
-            else resp.json()
-        )
+        body = resp.json(parse_float=Decimal) if exact_amounts else resp.json()
         return _unwrap_data(body)
 
-    def _get(self, path: str, params: Optional[dict] = None) -> Any:
-        return self._request("GET", path, params=params)
+    def _get(
+        self, path: str, params: Optional[dict] = None, *, exact_amounts: bool = False
+    ) -> Any:
+        return self._request("GET", path, params=params, exact_amounts=exact_amounts)
 
     def _post(self, path: str, payload: dict, params: Optional[dict] = None) -> Any:
         return self._request("POST", path, json_body=payload, params=params)
@@ -495,8 +494,8 @@ class IClassProAPIClient:
         if last_error:
             raise last_error
 
-    def validate_cart(self, location_id: int) -> dict:
-        data = self._get(f"/validate-cart/{location_id}")
+    def validate_cart(self, location_id: int, *, exact_amounts: bool = False) -> dict:
+        data = self._get(f"/validate-cart/{location_id}", exact_amounts=exact_amounts)
         return data if isinstance(data, dict) else {}
 
     def checkout(
@@ -507,7 +506,7 @@ class IClassProAPIClient:
         promo_code: Optional[str] = None,
         complete_transaction: bool = True,
     ) -> dict:
-        """Only submit a cart with the requested promo and exactly zero due."""
+        """Submit checkout; require a matching promo and zero due if supplied."""
         if not complete_transaction:
             logger.info("Dry-run: skipping process-cart (complete_transaction=False).")
             return {
@@ -515,35 +514,45 @@ class IClassProAPIClient:
                 "message": "Transaction not submitted (dry-run mode).",
             }
 
+        promo_supplied = promo_code is not None and promo_code != ""
+        if not promo_supplied:
+            cart_state = self.validate_cart(location_id)
+
         if payment_method_id is None:
             methods = self.get_payment_methods()
             if methods:
                 payment_method_id = methods[0].get("id")
 
-        # Re-read after the promo and any other API calls, immediately before submit.
-        try:
-            cart_state = self.validate_cart(location_id)
-        except Exception as exc:
-            raise IClassProAPIError(
-                f"Checkout aborted for location {location_id}: cart could not be "
-                f"verified ({type(exc).__name__}). Transaction not submitted."
-            ) from None
-        due = cart_state.get("totalCartDueAmount")
-        promo_matches = _has_cart_promo(cart_state, promo_code)
-        if not promo_matches or not _is_zero_cart_due(due):
-            raise IClassProAPIError(
-                f"Checkout aborted for location {location_id}: expected the requested "
-                "promo and exactly $0.00 due; "
-                f"promo_matches={promo_matches}, promoCodes={_cart_promo_codes(cart_state)!r}, "
-                f"totalCartDueAmount={due!r}. Transaction not submitted."
-            )
+        if promo_supplied:
+            # Re-read after the promo and any other API calls, just before submit.
+            try:
+                cart_state = self.validate_cart(location_id, exact_amounts=True)
+            except Exception as exc:
+                raise IClassProAPIError(
+                    f"Checkout aborted for location {location_id}: cart could not be "
+                    f"verified ({type(exc).__name__}). Transaction not submitted."
+                ) from None
+            due = cart_state.get("totalCartDueAmount")
+            promo_matches = _has_cart_promo(cart_state, promo_code)
+            if not promo_matches or not _is_zero_cart_due(due):
+                raise IClassProAPIError(
+                    f"Checkout aborted for location {location_id}: expected the requested "
+                    "promo and exactly $0.00 due; "
+                    f"promo_matches={promo_matches}, promoCodes={_cart_promo_codes(cart_state)!r}, "
+                    f"totalCartDueAmount={due!r}. Transaction not submitted."
+                )
+            payment_total = payment_amount = 0
+        else:
+            payment_total = cart_state.get("paymentTotal") or cart_state.get("total") or 0
+            payment_amount = cart_state.get("paymentAmount") or payment_total
+
         transaction_id = cart_state.get("transactionId") or cart_state.get(
             "TransactionId"
         )
         payload: dict[str, Any] = {
             "useCardOnFile": True,
-            "paymentAmount": 0,
-            "paymentTotal": 0,
+            "paymentAmount": payment_amount,
+            "paymentTotal": payment_total,
             "useAccountCredit": False,
         }
         if transaction_id is not None:
@@ -663,8 +672,6 @@ def enroll_from_schedule(
             for loc_id in added_by_location:
                 if promo_code:
                     client.apply_promo_code(promo_code, location_id=loc_id)
-                else:
-                    client.select_organization(loc_id)
                 checkout_results.append(
                     client.checkout(
                         loc_id, promo_code=promo_code, complete_transaction=True
