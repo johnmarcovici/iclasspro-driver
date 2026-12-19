@@ -91,7 +91,7 @@ Key flags at a glance:
 | `--scrape` | Discover classes via Open API and print JSON (no browser login) |
 | `--scrape-days` | Comma-separated days to filter discovery (e.g. `Monday,Wednesday`) |
 | `--scrape-locations` | Comma-separated locations to filter discovery |
-| `--complete-transaction` | Actually finalize the purchase |
+| `--complete-transaction` | Finalize enrollment. The `api` driver submits only when the requested promo is applied and the cart total due is exactly $0.00. |
 | `--promo-code` | Apply a promo code at checkout |
 
 All flags can also be set via environment variables in the `.env` file. Run `--help` for the full list.
