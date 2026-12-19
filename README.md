@@ -13,7 +13,7 @@ A web-based tool that automates class sign-ups on iClassPro portals. Open the da
 
 That's it. The first time you run anything from the dashboard, your credentials are saved automatically and will be pre-filled next time you open it.
 
-> **First run only:** The setup script will install the required dependencies and browser engine automatically. This takes a minute or two and won't happen again.
+> **First run only:** The setup script will install the required dependencies automatically. This takes a minute or two and won't happen again.
 
 ---
 
@@ -74,7 +74,7 @@ The dashboard is a thin wrapper around `iclasspro.py`, which can also be run dir
 python3 iclasspro.py --help
 ```
 
-Class discovery uses the **public Open API** (`--scrape`). Enrollment defaults to the **HTTP API** driver (`--driver api` or `ICLASS_ENROLLMENT_DRIVER=api`), which calls the portal JWT API (`/api/jwt/v1`) with the same login the website uses. Use **Playwright** (`--driver playwright`) as a fallback if JWT login fails. Older scripts that call **`iclasspro_api.py`** forward to `iclasspro.py` with the same arguments.
+Class discovery uses the **public Open API** (`--scrape`). Enrollment uses the portal JWT API (`/api/jwt/v1`) with the same login the website uses. Existing commands that pass `--driver api` still work. Older scripts that call **`iclasspro_api.py`** forward to `iclasspro.py` with the same arguments.
 
 Probe JWT login without enrolling:
 
@@ -86,12 +86,11 @@ Key flags at a glance:
 
 | Flag | Description |
 |---|---|
-| `--driver` | `api` (default, JWT HTTP enrollment) or `playwright` (browser fallback) |
 | `--schedule` | Path to a schedule JSON file (enrollment) |
 | `--scrape` | Discover classes via Open API and print JSON (no browser login) |
 | `--scrape-days` | Comma-separated days to filter discovery (e.g. `Monday,Wednesday`) |
 | `--scrape-locations` | Comma-separated locations to filter discovery |
-| `--complete-transaction` | Finalize enrollment. If a promo code is supplied to the `api` driver, it submits only when that promo is applied and exactly $0.00 is due. |
+| `--complete-transaction` | Finalize enrollment. If a promo code is supplied, it submits only when that promo is applied and exactly $0.00 is due. |
 | `--promo-code` | Apply a promo code at checkout |
 
 All flags can also be set via environment variables in the `.env` file. Run `--help` for the full list.
