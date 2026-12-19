@@ -11,7 +11,6 @@ import yaml
 from dotenv import load_dotenv, set_key, dotenv_values
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.requests import Request
@@ -35,18 +34,15 @@ class SaveConfigRequest(BaseModel):
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DOTENV_PATH = os.path.join(BASE_DIR, ".env")
 
-# Load environment variables once at startup for subprocesses and defaults.
-load_dotenv(DOTENV_PATH, override=True)
+load_dotenv(DOTENV_PATH)
 
 
 def _iclasspro_script() -> str:
-    """Path to ``iclasspro.py`` next to this app."""
     return os.path.join(BASE_DIR, "iclasspro.py")
 
 
 app = FastAPI(title="iClassPro Enrollment Dashboard")
 
-# Ensure templates directory exists
 os.makedirs("templates", exist_ok=True)
 os.makedirs("schedules/tmp", exist_ok=True)
 
@@ -54,7 +50,6 @@ templates = Jinja2Templates(directory="templates")
 
 
 def _as_bool(value, default: bool = False) -> bool:
-    """Normalize possibly-string/number booleans from websocket payloads."""
     if isinstance(value, bool):
         return value
     if value is None:
@@ -71,36 +66,28 @@ def _as_bool(value, default: bool = False) -> bool:
 
 
 def _load_locations() -> list:
-    """Load the known locations list from config/locations.yaml."""
     config_path = os.path.join(os.path.dirname(__file__), "config", "locations.yaml")
     with open(config_path, "r") as f:
         return yaml.safe_load(f).get("locations", [])
 
 
-def _get_config_value(key: str, default: str = "") -> str:
-    """Read config from .env on each request, fallback to process env."""
-    file_values = dotenv_values(DOTENV_PATH) if os.path.exists(DOTENV_PATH) else {}
-    value = file_values.get(key)
-    if value is None:
-        value = os.getenv(key, default)
-    return str(value) if value is not None else default
-
-
 @app.get("/", response_class=HTMLResponse)
 async def get(request: Request):
+    settings = {
+        **os.environ,
+        **{k: v for k, v in dotenv_values(DOTENV_PATH).items() if v is not None},
+    }
     context = {
         "request": request,
-        "email": _get_config_value("ICLASS_EMAIL", ""),
-        "password": _get_config_value("ICLASS_PASSWORD", ""),
-        "student_id": _get_config_value("ICLASS_STUDENT_ID", ""),
-        "promo_code": _get_config_value("ICLASS_PROMO_CODE", ""),
-        "complete_transaction": _get_config_value(
-            "ICLASS_COMPLETE_TRANSACTION", "1"
-        ).lower()
+        "email": settings.get("ICLASS_EMAIL", ""),
+        "password": settings.get("ICLASS_PASSWORD", ""),
+        "student_id": settings.get("ICLASS_STUDENT_ID", ""),
+        "promo_code": settings.get("ICLASS_PROMO_CODE", ""),
+        "complete_transaction": settings.get("ICLASS_COMPLETE_TRANSACTION", "1").lower()
         in ("1", "true", "yes"),
-        "send_email": _get_config_value("ICLASS_SEND_EMAIL", "0").lower()
+        "send_email": settings.get("ICLASS_SEND_EMAIL", "0").lower()
         in ("1", "true", "yes"),
-        "deep_debug": _get_config_value("ICLASS_DEEP_DEBUG", "0").lower()
+        "deep_debug": settings.get("ICLASS_DEEP_DEBUG", "0").lower()
         in ("1", "true", "yes"),
         "initial_schedule": [],
         "default_schedule_filename": None,
@@ -116,7 +103,6 @@ async def get(request: Request):
     schedules_list.sort()
     context["schedules_list"] = schedules_list
 
-    # Pre-fill grid from the first schedule alphabetically (implicit default).
     if schedules_list:
         first_path = os.path.join(schedules_dir, schedules_list[0])
         try:
@@ -127,7 +113,9 @@ async def get(request: Request):
             context["initial_schedule"] = []
             context["default_schedule_filename"] = None
 
-    return templates.TemplateResponse(request=request, name="index.html", context=context)
+    return templates.TemplateResponse(
+        request=request, name="index.html", context=context
+    )
 
 
 @app.post("/api/save-config")
@@ -136,26 +124,10 @@ async def save_config(request: SaveConfigRequest):
         with open(DOTENV_PATH, "w") as f:
             pass
 
-    set_key(DOTENV_PATH, "ICLASS_EMAIL", request.email)
-    set_key(DOTENV_PATH, "ICLASS_PASSWORD", request.password)
-    set_key(DOTENV_PATH, "ICLASS_STUDENT_ID", request.student_id)
-    set_key(DOTENV_PATH, "ICLASS_PROMO_CODE", request.promo_code)
-    set_key(
-        DOTENV_PATH,
-        "ICLASS_COMPLETE_TRANSACTION",
-        "1" if request.complete_transaction else "0",
-    )
-    set_key(DOTENV_PATH, "ICLASS_SEND_EMAIL", "1" if request.send_email else "0")
-    set_key(DOTENV_PATH, "ICLASS_DEEP_DEBUG", "1" if request.deep_debug else "0")
-    os.environ["ICLASS_EMAIL"] = request.email
-    os.environ["ICLASS_PASSWORD"] = request.password
-    os.environ["ICLASS_STUDENT_ID"] = request.student_id
-    os.environ["ICLASS_PROMO_CODE"] = request.promo_code
-    os.environ["ICLASS_COMPLETE_TRANSACTION"] = (
-        "1" if request.complete_transaction else "0"
-    )
-    os.environ["ICLASS_SEND_EMAIL"] = "1" if request.send_email else "0"
-    os.environ["ICLASS_DEEP_DEBUG"] = "1" if request.deep_debug else "0"
+    for key, value in request.model_dump().items():
+        if isinstance(value, bool):
+            value = "1" if value else "0"
+        set_key(DOTENV_PATH, f"ICLASS_{key.upper()}", value)
     return {"message": "Configuration saved"}
 
 
@@ -241,7 +213,6 @@ async def websocket_scrape(websocket: WebSocket):
         child_env = os.environ.copy()
         child_env["ICLASS_DEEP_DEBUG"] = "1" if deep_debug else "0"
         child_env["ICLASS_SEND_EMAIL"] = "1" if send_email else "0"
-        # Ensure runtime honors current UI toggle values, not stale env defaults.
         child_env["ICLASS_COMPLETE_TRANSACTION"] = "0"
 
         process = await asyncio.create_subprocess_exec(
@@ -292,6 +263,34 @@ async def websocket_scrape(websocket: WebSocket):
             pass
 
 
+def _enrollment_launch(config: dict, schedule_path: str) -> tuple[list, dict]:
+    complete = _as_bool(config.get("complete_transaction"))
+    send_email = _as_bool(config.get("send_email"))
+    debug = _as_bool(config.get("deep_debug"))
+    cmd = [
+        _iclasspro_script(),
+        "--email",
+        config["email"],
+        "--password",
+        config["password"],
+        "--student-id",
+        str(config["student_id"]),
+        "--promo-code",
+        config.get("promo_code") or "",
+        "--schedule",
+        schedule_path,
+        "--complete-transaction" if complete else "--dry-run",
+    ]
+    env = {
+        **os.environ,
+        "ICLASS_COMPLETE_TRANSACTION": "1" if complete else "0",
+        "ICLASS_SEND_EMAIL": "1" if send_email else "0",
+        "ICLASS_DEEP_DEBUG": "1" if debug else "0",
+    }
+    env.setdefault("PYTHONWARNINGS", "ignore:urllib3 v2 only supports OpenSSL:Warning")
+    return cmd, env
+
+
 @app.websocket("/ws/enroll-selected")
 async def websocket_enroll_selected(websocket: WebSocket):
     await websocket.accept()
@@ -305,10 +304,6 @@ async def websocket_enroll_selected(websocket: WebSocket):
         email = config.get("email", "")
         password = config.get("password", "")
         student_id = config.get("student_id", "")
-        promo_code = config.get("promo_code", "")
-        complete_transaction = _as_bool(config.get("complete_transaction", True), True)
-        send_email = _as_bool(config.get("send_email", False))
-        deep_debug = _as_bool(config.get("deep_debug", False))
         selected_classes = config.get("selected_classes", [])
 
         if not all([email, password, student_id]):
@@ -323,43 +318,13 @@ async def websocket_enroll_selected(websocket: WebSocket):
             await websocket.close()
             return
 
-        # Save selected classes to a temporary file
         tmp_path = "schedules/tmp/schedule.json"
         with open(tmp_path, "w") as f:
             json.dump(selected_classes, f, indent=4)
 
         await websocket.send_text("Starting enrollment of selected classes...")
 
-        cmd_args = [
-            _iclasspro_script(),
-            "--email",
-            email,
-            "--password",
-            password,
-            "--student-id",
-            str(student_id),
-            "--schedule",
-            tmp_path,
-        ]
-
-        if promo_code:
-            cmd_args.extend(["--promo-code", promo_code])
-
-        if complete_transaction:
-            cmd_args.append("--complete-transaction")
-        if send_email:
-            cmd_args.append("--send-email")
-        if deep_debug:
-            cmd_args.append("--deep-debug")
-
-        child_env = os.environ.copy()
-        child_env.setdefault(
-            "PYTHONWARNINGS",
-            "ignore:urllib3 v2 only supports OpenSSL:Warning",
-        )
-        child_env["ICLASS_COMPLETE_TRANSACTION"] = "1" if complete_transaction else "0"
-        child_env["ICLASS_DEEP_DEBUG"] = "1" if deep_debug else "0"
-        child_env["ICLASS_SEND_EMAIL"] = "1" if send_email else "0"
+        cmd_args, child_env = _enrollment_launch(config, tmp_path)
 
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -427,17 +392,12 @@ async def websocket_endpoint(websocket: WebSocket):
     process = None
 
     try:
-        # First message should be the configuration JSON
         config_data = await websocket.receive_text()
         config = json.loads(config_data)
 
         email = config.get("email", "")
         password = config.get("password", "")
         student_id = config.get("student_id", "")
-        promo_code = config.get("promo_code", "")
-        complete_transaction = _as_bool(config.get("complete_transaction", True), True)
-        send_email = _as_bool(config.get("send_email", False))
-        deep_debug = _as_bool(config.get("deep_debug", False))
         schedule = config.get("schedule", [])
 
         if not all([email, password, student_id]):
@@ -454,51 +414,19 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.close()
             return
 
-        # Save the schedule to a temporary file
         tmp_schedule_path = "schedules/tmp/schedule.json"
         with open(tmp_schedule_path, "w") as f:
             json.dump(schedule, f, indent=4)
 
-        # Send a starting message
         await websocket.send_text("Starting iClassPro automation...")
 
-        # Build the command arguments
-        cmd_args = [
-            _iclasspro_script(),
-            "--email",
-            email,
-            "--password",
-            password,
-            "--student-id",
-            str(student_id),
-            "--schedule",
-            tmp_schedule_path,
-        ]
-
-        if promo_code:
-            cmd_args.extend(["--promo-code", promo_code])
-
-        if complete_transaction:
-            cmd_args.append("--complete-transaction")
-        if send_email:
-            cmd_args.append("--send-email")
-        if deep_debug:
-            cmd_args.append("--deep-debug")
-
-        child_env = os.environ.copy()
-        child_env.setdefault(
-            "PYTHONWARNINGS",
-            "ignore:urllib3 v2 only supports OpenSSL:Warning",
-        )
-        child_env["ICLASS_COMPLETE_TRANSACTION"] = "1" if complete_transaction else "0"
-        child_env["ICLASS_DEEP_DEBUG"] = "1" if deep_debug else "0"
-        child_env["ICLASS_SEND_EMAIL"] = "1" if send_email else "0"
+        cmd_args, child_env = _enrollment_launch(config, tmp_schedule_path)
 
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             *cmd_args,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,  # Merge stderr into stdout
+            stderr=asyncio.subprocess.STDOUT,
             env=child_env,
         )
 
@@ -514,7 +442,6 @@ async def websocket_endpoint(websocket: WebSocket):
             if not line:
                 break
 
-            # Decode the line and send it to the websocket
             text_line = line.decode("utf-8", errors="replace").rstrip()
             await websocket.send_text(text_line)
 
@@ -523,22 +450,19 @@ async def websocket_endpoint(websocket: WebSocket):
         if process.returncode == 0:
             await websocket.send_text("Automation completed successfully.")
         else:
-            # Only send failed message if we didn't deliberately kill it
             if process.returncode != -15 and process.returncode != -9:
                 await websocket.send_text(
                     f"Automation failed with exit code {process.returncode}."
                 )
 
     except WebSocketDisconnect:
-        # Expected behavior when user closes the tab or clicks Stop
         pass
     except Exception as e:
         try:
             await websocket.send_text(f"Error: {str(e)}")
         except Exception:
-            pass  # Socket might already be closed
+            pass
     finally:
-        # CRITICAL: Kill the subprocess if it's still running when the connection drops
         if process and process.returncode is None:
             try:
                 process.terminate()

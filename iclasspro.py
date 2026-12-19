@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import warnings
 
-# Must run before any urllib3 import (including NotOpenSSLWarning).
 warnings.filterwarnings("ignore", message="urllib3 v2 only supports OpenSSL")
 
 import argparse
@@ -22,11 +21,6 @@ import requests
 
 from dotenv import load_dotenv
 
-
-# --- Basic Setup ---
-# Load environment variables from .env file
-load_dotenv(override=True)
-
 WEEK_DAYS = [
     "Sunday",
     "Monday",
@@ -40,7 +34,6 @@ DAY_TO_QUERY_INDEX = {name.lower(): idx for idx, name in enumerate(WEEK_DAYS, st
 logger = logging.getLogger(__name__)
 
 
-# --- Email Function ---
 def send_log_email(
     log_file_path,
     to_addr,
@@ -50,7 +43,6 @@ def send_log_email(
     smtp_port,
     summary_data=None,
 ):
-    """Reads the log file, prepends a summary, and sends its content in an email."""
     try:
         with open(log_file_path, "r") as f:
             log_content = f.read()
@@ -119,10 +111,6 @@ def send_log_email(
         logger.error(f"Failed to send log email: {e}")
 
 
-# =============================================================================
-# Open API — class discovery (public catalog; no authentication)
-# =============================================================================
-
 OPEN_API_BASE = "https://app.iclasspro.com/api/open/v1"
 
 _PLAIN_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(am|pm)", re.IGNORECASE)
@@ -130,7 +118,6 @@ _OPEN_PLAIN_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*([AP]M)$", re.IGNORECASE
 
 
 def _default_portal_slug() -> str:
-    """Org slug (first path segment of the portal URL), e.g. ``scaq`` for ``/scaq/classes``."""
     env_portal = (os.getenv("ICLASS_PORTAL") or "").strip()
     if env_portal:
         return env_portal
@@ -145,11 +132,7 @@ def _default_portal_slug() -> str:
     return "scaq"
 
 
-# ---------------------------------------------------------------------------
-# Time helpers (Open API schedule strings)
-# ---------------------------------------------------------------------------
 def _http_normalize_schedule_time(raw: str) -> str:
-    """Normalise a time string to canonical 'H:MMam' form."""
     raw = raw.strip().lower().replace(" ", "")
     m = _PLAIN_TIME_RE.match(raw)
     if m:
@@ -168,7 +151,6 @@ def _http_normalize_schedule_time(raw: str) -> str:
 
 
 def _normalize_open_time(raw: str) -> str:
-    """Convert Open API times like '10:30AM' to schedule-friendly '10:30am'."""
     raw = (raw or "").strip()
     m = _OPEN_PLAIN_TIME_RE.match(raw.replace(" ", ""))
     if m:
@@ -177,11 +159,7 @@ def _normalize_open_time(raw: str) -> str:
     return _http_normalize_schedule_time(raw)
 
 
-# ---------------------------------------------------------------------------
-# Open API (no authentication — used for class discovery / scrape)
-# ---------------------------------------------------------------------------
 def _open_api_fetch_classes_all(org_slug: str) -> list:
-    """Paginate GET ``/api/open/v1/{slug}/classes``."""
     slug = org_slug.strip().strip("/")
     url = f"{OPEN_API_BASE}/{slug}/classes"
     out: list = []
@@ -201,7 +179,6 @@ def _open_api_fetch_classes_all(org_slug: str) -> list:
 
 
 def _open_row_to_discovery(row: dict, portal_slug: str, student_id: int) -> dict:
-    """Map one Open API class row to the shape emitted by iclasspro.py scrape + UI."""
     name = (row.get("name") or "").strip()
     sched_list = row.get("schedule") or []
     sched = sched_list[0] if sched_list else {}
@@ -243,7 +220,6 @@ def scrape_classes_open(
     days: Optional[list] = None,
     locations: Optional[list] = None,
 ) -> list:
-    """Discover classes via the public Open API (no JWT login required)."""
     days_norm = [d.strip().lower() for d in (days or []) if d.strip()]
     locs_norm = [l.strip().lower() for l in (locations or []) if l.strip()]
 
@@ -289,7 +265,6 @@ def _setup_logging_http(level: int = logging.INFO) -> None:
 
 
 def open_api_discovery_cli(args: argparse.Namespace) -> int:
-    """Discover classes via the public Open API (``--scrape``)."""
     _setup_logging_http(logging.DEBUG if args.deep_debug else logging.INFO)
 
     if not args.student_id:
@@ -299,9 +274,7 @@ def open_api_discovery_cli(args: argparse.Namespace) -> int:
     portal_slug = args.portal or _default_portal_slug()
 
     days = (
-        [d.strip() for d in args.scrape_days.split(",")]
-        if args.scrape_days
-        else None
+        [d.strip() for d in args.scrape_days.split(",")] if args.scrape_days else None
     )
     locations = (
         [l.strip() for l in args.scrape_locations.split(",")]
@@ -324,9 +297,8 @@ def open_api_discovery_cli(args: argparse.Namespace) -> int:
 
 
 def main():
-    """Main execution function."""
+    load_dotenv()
     parser = argparse.ArgumentParser(description="iClassPro Enrollment Bot")
-    # Keep explicit --driver api invocations working for existing scripts.
     parser.add_argument("--driver", choices=["api"], help=argparse.SUPPRESS)
     parser.add_argument(
         "--portal",
@@ -429,7 +401,6 @@ def main():
     from iclasspro_jwt import run_api_enrollment
 
     return run_api_enrollment(args)
-
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Backward-compatible launcher; forwards to ``iclasspro.py`` with the same arguments."""
 
 import os
 import subprocess

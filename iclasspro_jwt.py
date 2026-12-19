@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""JWT REST client for iClassPro portal enrollment (cart + checkout).
-
-Reverse-engineered from the customer portal SPA (``/api/jwt/v1`` on
-``app.iclasspro.com``). Discovery still uses the public Open API in
-``iclasspro.py``; this module handles authenticated enrollment only.
-"""
 
 from __future__ import annotations
 
@@ -31,13 +25,10 @@ LOGIN_URL = f"{JWT_API_BASE}/login"
 OPEN_API_BASE = "https://app.iclasspro.com/api/open/v1"
 
 _CLASS_ID_RE = re.compile(r"/class-details/(\d+)")
-_AMOUNT_RE = re.compile(
-    r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-)
+_AMOUNT_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 class EnrollmentSkipped(Exception):
-    """Intentional skip (already enrolled / in cart)."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -45,7 +36,7 @@ class EnrollmentSkipped(Exception):
 
 
 class IClassProAPIError(RuntimeError):
-    """API returned hasErrors or an unexpected HTTP status."""
+    pass
 
 
 def _api_message(body: Any, fallback: str = "API error") -> str:
@@ -55,7 +46,6 @@ def _api_message(body: Any, fallback: str = "API error") -> str:
 
 
 def _unwrap_data(body: Any) -> Any:
-    """Return ``data`` from a portal envelope; raise on ``hasErrors``."""
     if not isinstance(body, dict):
         return body
     if body.get("hasErrors"):
@@ -99,7 +89,6 @@ def _is_zero_cart_due(value: Any) -> bool:
 
 
 class IClassProAPIClient:
-    """Customer-portal JWT API (token query param, SPA-shaped payloads)."""
 
     def __init__(self, email: str, password: str, portal: str) -> None:
         self.email = email
@@ -123,7 +112,6 @@ class IClassProAPIClient:
         self._location_ids: dict[str, int] = {}
 
     def login(self) -> str:
-        """Authenticate; store ``access_token`` for subsequent calls."""
         logger.info("Logging in as %s (account=%s)...", self.email, self.portal)
         payload = {
             "email": self.email,
@@ -172,9 +160,7 @@ class IClassProAPIClient:
         p["token"] = self.token
         path = path if path.startswith("/") else f"/{path}"
         url = f"{JWT_API_BASE}{path}"
-        resp = self.session.request(
-            method, url, json=json_body, params=p, timeout=45
-        )
+        resp = self.session.request(method, url, json=json_body, params=p, timeout=45)
         if resp.status_code >= 400:
             try:
                 err_body = resp.json()
@@ -182,7 +168,6 @@ class IClassProAPIClient:
             except ValueError:
                 msg = resp.text or resp.reason
             raise IClassProAPIError(f"HTTP {resp.status_code}: {msg}")
-        # Preserve the exact JSON amount used by the checkout guard.
         body = resp.json(parse_float=Decimal) if exact_amounts else resp.json()
         return _unwrap_data(body)
 
@@ -198,7 +183,6 @@ class IClassProAPIClient:
         return self._request("DELETE", path, params=params)
 
     def clear_cart(self, location_id: int = 1) -> None:
-        """Empty the portal shopping cart (``DELETE /clear-cart``)."""
         self.select_organization(location_id)
         try:
             before = self._get("count-cart")
@@ -224,11 +208,6 @@ class IClassProAPIClient:
     def resolve_location_id(
         self, location_name: str, *, class_detail: Optional[dict] = None
     ) -> int:
-        """Resolve cart ``locationId`` (org location, not room name).
-
-        Physical sites like \"El Segundo\" map to ``roomName`` on the class; JWT
-        cart APIs use the org location id (typically ``1`` for SCAQ).
-        """
         if class_detail and class_detail.get("locationId") is not None:
             return int(class_detail["locationId"])
 
@@ -260,7 +239,6 @@ class IClassProAPIClient:
         return 1
 
     def select_organization(self, location_id: int) -> None:
-        """Prime org/location context (portal calls this before cart operations)."""
         self._post(
             "organizations",
             {
@@ -284,7 +262,6 @@ class IClassProAPIClient:
         day_index: Optional[int] = None,
         location_filter: Optional[str] = None,
     ) -> Optional[dict]:
-        """Find one class row from the public catalog by id (and optional filters)."""
         page = 1
         while page <= 50:
             params: dict[str, Any] = {"limit": 80, "page": page}
@@ -341,7 +318,6 @@ class IClassProAPIClient:
         *,
         start_date: Optional[str] = None,
     ) -> dict:
-        """Build ``newCartItems[]`` element matching the portal SPA shape."""
         class_id = int(class_detail.get("id"))
         session_id = int(session.get("id") or session.get("sessionId"))
         available = class_detail.get("availableDays") or []
@@ -405,7 +381,6 @@ class IClassProAPIClient:
         class_detail: Optional[dict] = None,
         start_date: Optional[str] = None,
     ) -> None:
-        """Validate and add one session — mirrors portal Enroll → Add to Cart."""
         logger.info(
             "Adding to cart: class=%s session=%s student=%s location=%s",
             class_id,
@@ -416,7 +391,11 @@ class IClassProAPIClient:
         detail = class_detail or self.get_class_detail(class_id, student_id)
         sessions = detail.get("sessions") or []
         session = next(
-            (s for s in sessions if int(s.get("id") or s.get("sessionId") or 0) == int(session_id)),
+            (
+                s
+                for s in sessions
+                if int(s.get("id") or s.get("sessionId") or 0) == int(session_id)
+            ),
             sessions[0] if sessions else None,
         )
         if not session:
@@ -457,14 +436,12 @@ class IClassProAPIClient:
         logger.info("Cart item added (class=%s, session=%s).", class_id, session_id)
 
     def apply_promo_code(self, code: str, *, location_id: int = 1) -> None:
-        """Apply a cart promo (portal SPA: ``promoCode`` + empty ``promoCodes``)."""
         raw = code.strip()
         if not raw:
             return
         self.select_organization(location_id)
         logger.info("Applying promo code...")
         last_error: Optional[Exception] = None
-        # Portal sends lowercase promoCode and promoCodes: [] (not [code]).
         for variant in dict.fromkeys((raw.lower(), raw)):
             try:
                 self._post(
@@ -518,7 +495,6 @@ class IClassProAPIClient:
                 payment_method_id = methods[0].get("id")
 
         if promo_supplied:
-            # Re-read after the promo and any other API calls, just before submit.
             try:
                 cart_state = self.validate_cart(location_id, exact_amounts=True)
             except Exception as exc:
@@ -537,7 +513,9 @@ class IClassProAPIClient:
                 )
             payment_total = payment_amount = 0
         else:
-            payment_total = cart_state.get("paymentTotal") or cart_state.get("total") or 0
+            payment_total = (
+                cart_state.get("paymentTotal") or cart_state.get("total") or 0
+            )
             payment_amount = cart_state.get("paymentAmount") or payment_total
 
         transaction_id = cart_state.get("transactionId") or cart_state.get(
@@ -592,7 +570,6 @@ def enroll_from_schedule(
     promo_code: Optional[str] = None,
     complete_transaction: bool = False,
 ) -> tuple[list, Optional[dict]]:
-    """Add each schedule row to the cart, then checkout once for its location."""
     from iclasspro import DAY_TO_QUERY_INDEX
 
     summary: list = []
@@ -696,7 +673,6 @@ def clear_cart_before_enrollment(
     portal: Optional[str] = None,
     schedule: Optional[list] = None,
 ) -> None:
-    """Log in via JWT and empty the cart before API enrollment."""
     portal_slug = (portal or "").strip() or _default_portal_slug()
     client = IClassProAPIClient(email, password, portal_slug)
     try:
@@ -727,7 +703,6 @@ def _match_open_catalog_row(
     time_str: str,
     day_index: int,
 ) -> Optional[dict]:
-    """Match schedule row against Open API catalog (same shape as discovery)."""
     from iclasspro import _normalize_open_time, _open_api_fetch_classes_all
 
     rows = _open_api_fetch_classes_all(client.portal)
@@ -810,9 +785,7 @@ def _finalize_api_enrollment_run(
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "base_url": getattr(args, "base_url", None),
             "schedule_path": getattr(args, "schedule", None),
-            "complete_transaction": (
-                args.complete_transaction and not args.dry_run
-            ),
+            "complete_transaction": (args.complete_transaction and not args.dry_run),
             "summary": counts,
             "results": summary_data,
             "critical_error": str(main_exception) if main_exception else None,
@@ -849,7 +822,6 @@ def _finalize_api_enrollment_run(
 
 
 def run_api_enrollment(args: argparse.Namespace) -> int:
-    """JWT enrollment entry (called from ``iclasspro.py``)."""
     if not all([args.email, args.password, args.student_id]):
         logger.error(
             "Missing required environment variables or arguments: "
@@ -977,7 +949,6 @@ def _default_portal_slug() -> str:
 
 
 def main() -> int:
-    """CLI probe: ``python -m iclasspro_jwt --email ... --password ...``."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
@@ -985,12 +956,16 @@ def main() -> int:
     )
     from dotenv import load_dotenv
 
-    load_dotenv(override=True)
+    load_dotenv()
     parser = argparse.ArgumentParser(description="iClassPro JWT API probe")
     parser.add_argument("--email", default=os.getenv("ICLASS_EMAIL"))
     parser.add_argument("--password", default=os.getenv("ICLASS_PASSWORD"))
-    parser.add_argument("--portal", default=os.getenv("ICLASS_PORTAL") or _default_portal_slug())
-    parser.add_argument("--student-id", type=int, default=os.getenv("ICLASS_STUDENT_ID"))
+    parser.add_argument(
+        "--portal", default=os.getenv("ICLASS_PORTAL") or _default_portal_slug()
+    )
+    parser.add_argument(
+        "--student-id", type=int, default=os.getenv("ICLASS_STUDENT_ID")
+    )
     parser.add_argument("--schedule", default=os.getenv("ICLASS_SCHEDULE"))
     parser.add_argument("--promo-code", default=os.getenv("ICLASS_PROMO_CODE", ""))
     parser.add_argument("--complete-transaction", action="store_true")

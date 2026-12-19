@@ -206,8 +206,6 @@
         .status-running { color: #ffc107; font-weight: bold;}
         .status-success { color: #28a745; font-weight: bold;}
         .status-error { color: #dc3545; font-weight: bold;}
-
-        /* Schedule editor */
         #schedule-container {
             width: 100%;
         }
@@ -264,8 +262,6 @@
         .status-processing { background-color: #ffc107; }
         .status-done { background-color: #28a745; }
         .status-failed { background-color: #dc3545; }
-
-        /* Password eye toggle */
         .password-container { position: relative; display: flex; align-items: center; }
         .password-toggle {
             position: absolute; right: 8px; cursor: pointer; user-select: none;
@@ -275,8 +271,6 @@
         .password-toggle:hover { opacity: 1; }
 
         .clear-btn:hover { background-color: #dc3545 !important; color: white !important; }
-
-        /* Manual tab: schedule file + save-as */
         .schedule-picker-label {
             display: block;
             margin-top: 0;
@@ -345,7 +339,6 @@
             min-width: 0;
             margin-bottom: 0;
         }
-        /* Discovery results table */
         #discovered-classes-table {
             width: 100%;
             border-collapse: collapse;
@@ -364,8 +357,6 @@
             margin: 0;
             cursor: pointer;
         }
-
-        /* Mobile: sidebar becomes a top drawer */
         .sidebar-toggle {
             display: none;
             background: none;
@@ -403,7 +394,6 @@
         title="Toggle run output panel"
     >▾</button>
     <div class="app-shell">
-        <!-- ===== Sidebar: Configuration ===== -->
         <aside class="sidebar">
             <details open>
                 <summary>Configuration</summary>
@@ -447,12 +437,11 @@
                     <small style="color: var(--muted-color); font-size: 0.8rem;">
                         Show extra details during class discovery.
                     </small>
+                    <small id="config-save-status" role="status" style="color: var(--muted-color);"></small>
                 </div>
             </details>
         </aside>
         <div id="sidebar-splitter" class="splitter splitter-col" role="separator" aria-label="Resize sidebar" aria-orientation="vertical"></div>
-
-        <!-- ===== Main pane ===== -->
         <main class="main">
             <header class="page-header">
                 <div class="title-row">
@@ -466,7 +455,6 @@
             </header>
 
             <section class="tab-content">
-                <!-- ===== Tab: Manual Enrollment ===== -->
                 <div id="tab-manual" class="tab-panel active">
                     <details open>
                         <summary><strong>Class Schedule</strong></summary>
@@ -479,7 +467,6 @@
                         </div>
 
                         <div id="schedule-container">
-                            <!-- Schedule rows will be injected here -->
                         </div>
                         <div class="manual-schedule-actions">
                             <button type="button" class="secondary" onclick="addScheduleRow()">+ Add another class</button>
@@ -504,8 +491,6 @@
                         <button id="run-button" onclick="startAutomation()" style="margin-bottom: 0;">▶ Run Enrollment Schedule</button>
                     </section>
                 </div>
-
-                <!-- ===== Tab: Discover & Enroll ===== -->
                 <div id="tab-discover" class="tab-panel">
                     <details open>
                         <summary><strong>Filters</strong> <span style="font-weight:normal;font-size:0.85em;color:#888;">(leave all unchecked to scrape everything)</span></summary>
@@ -594,8 +579,6 @@
                 </div>
             </section>
             <div id="log-splitter" class="splitter splitter-row" role="separator" aria-label="Resize run output panel" aria-orientation="horizontal"></div>
-
-            <!-- ===== Shared Run Panel ===== -->
             <section class="run-panel">
                 <div class="run-panel-bar">
                     <strong>Run Output</strong>
@@ -630,9 +613,6 @@
 
         let rowCount = 0;
         let currentScheduleFilename = initialDefaultScheduleFilename;
-
-        // ----- Active workflow tracking (drives the shared Stop button) -----
-        // kind: "manual" | "discover" | "enroll-selected" | null
         let activeWs = null;
         let activeKind = null;
         let isStopped = false;
@@ -651,8 +631,6 @@
                 activeWs.readyState === WebSocket.OPEN
             );
         }
-
-        // ----- Init -----
         window.onload = function() {
             initResizableLayout();
             applySidebarCollapsedState(
@@ -796,8 +774,6 @@
             const passwordInput = document.getElementById("password");
             passwordInput.type = passwordInput.type === "password" ? "text" : "password";
         }
-
-        // ===== Manual tab: schedule file picker (first A–Z is implicit default) =====
         function renderSchedulePicker() {
             const sel = document.getElementById('schedule-picker');
             if (!sel) return;
@@ -830,8 +806,6 @@
                 currentScheduleFilename = sorted[0];
             }
         }
-
-        // ===== Manual schedule editor =====
         async function loadScheduleByName(filename) {
             currentScheduleFilename = filename;
             try {
@@ -1027,9 +1001,6 @@
             rowCount = 0;
             addScheduleRow();
         }
-
-        // ===== Shared status / terminal / stop =====
-        /** Parse enrollment subprocess output; avoid matching "0 failed" in Summary lines. */
         function parseEnrollmentRunOutcome(terminalText) {
             const t = terminalText || '';
             if (/Enrollment completed successfully/i.test(t)) return 'success';
@@ -1084,8 +1055,6 @@
         function appendToTerminal(text) {
             terminal.innerHTML += escapeHtml(text) + "<br>";
             terminal.scrollTop = terminal.scrollHeight;
-
-            // Visual feedback for manual schedule rows
             const scheduleData = getScheduleData();
             if (text.includes("--- Processing class")) {
                 const match = text.match(/Processing class (\d+)\//);
@@ -1129,20 +1098,40 @@
             }
         }
 
-        function saveConfigToEnv() {
-            return fetch('/api/save-config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    email: document.getElementById('email').value,
-                    password: document.getElementById('password').value,
-                    student_id: document.getElementById('student_id').value,
-                    promo_code: document.getElementById('promo_code').value,
-                    complete_transaction: document.getElementById('complete_transaction').checked,
-                    send_email: document.getElementById('send_email').checked,
-                    deep_debug: document.getElementById('deep_debug').checked
-                })
-            }).catch(err => console.error('Could not save config to .env:', err));
+        let configSaveChain = Promise.resolve();
+
+        function readConfig() {
+            return {
+                email: document.getElementById('email').value,
+                password: document.getElementById('password').value,
+                student_id: document.getElementById('student_id').value,
+                promo_code: document.getElementById('promo_code').value,
+                complete_transaction: document.getElementById('complete_transaction').checked,
+                send_email: document.getElementById('send_email').checked,
+                deep_debug: document.getElementById('deep_debug').checked
+            };
+        }
+
+        function saveConfigToEnv(config = readConfig()) {
+            if (configSaveDebounceTimer !== null) {
+                clearTimeout(configSaveDebounceTimer);
+                configSaveDebounceTimer = null;
+            }
+            const status = document.getElementById('config-save-status');
+            configSaveChain = configSaveChain.then(async () => {
+                try {
+                    const response = await fetch('/api/save-config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(config)
+                    });
+                    if (!response.ok) throw new Error('Settings save failed');
+                    status.textContent = '';
+                } catch {
+                    status.textContent = 'Settings could not be saved. Runs use the values selected when started.';
+                }
+            });
+            return configSaveChain;
         }
 
         function queueConfigSave(delayMs = 350) {
@@ -1185,24 +1174,17 @@
             });
 
         }
-
-        // ===== Manual: run schedule =====
         async function startAutomation() {
             if (isWorkflowRunning()) {
                 alert('Another workflow is already running. Stop it before starting a new one.');
                 return;
             }
-            const email = document.getElementById("email").value;
-            const password = document.getElementById("password").value;
-            const student_id = document.getElementById("student_id").value;
-            const promo_code = document.getElementById("promo_code").value;
-            const complete_transaction = document.getElementById("complete_transaction").checked;
-            const send_email = document.getElementById("send_email").checked;
-            const deep_debug = document.getElementById("deep_debug").checked;
+            const config = readConfig();
+            const { email, password, student_id } = config;
             const schedule = getScheduleData();
             const schedulePayload = schedule.map(({ Location, Day, Time }) => ({ Location, Day, Time }));
 
-            saveConfigToEnv();
+            saveConfigToEnv(config);
 
             if (!email || !password || !student_id) {
                 alert("Please fill in all credentials in the Configuration sidebar.");
@@ -1224,10 +1206,7 @@
 
             activeWs.onopen = function() {
                 activeWs.send(JSON.stringify({
-                    email, password, student_id, promo_code,
-                    complete_transaction,
-                    send_email,
-                    deep_debug,
+                    ...config,
                     schedule: schedulePayload
                 }));
             };
@@ -1256,16 +1235,12 @@
                 updateStatus("error", "Connection Error");
             };
         }
-
-        // ===== Tabs =====
         function switchTab(name, btn) {
             document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
             document.getElementById('tab-' + name).classList.add('active');
             if (btn) btn.classList.add('active');
         }
-
-        // ===== Discover & Enroll =====
         let discoveredClasses = [];
 
         function normalizeDiscoveredClass(cls) {
@@ -1319,11 +1294,10 @@
                 alert('Another workflow is already running. Stop it before starting a new one.');
                 return;
             }
-            const email = document.getElementById("email").value;
-            const password = document.getElementById("password").value;
-            const student_id = document.getElementById("student_id").value;
+            const config = readConfig();
+            const { email, password, student_id, deep_debug } = config;
 
-            saveConfigToEnv();
+            saveConfigToEnv(config);
 
             if (!email || !password || !student_id) {
                 alert("Please fill in Email, Password, and Student ID in the Configuration sidebar first.");
@@ -1334,7 +1308,6 @@
             const checkedLocs = Array.from(document.querySelectorAll('.scrape-loc-cb:checked')).map(cb => cb.value);
             const scrape_days = checkedDays.join(',');
             const scrape_locations = checkedLocs.join(',');
-            const deep_debug = document.getElementById('deep_debug').checked;
 
             discoveredClasses = [];
             document.getElementById('discovered-section').style.display = 'none';
@@ -1454,22 +1427,15 @@
         function deselectAllClasses() {
             document.querySelectorAll('.class-checkbox').forEach(cb => { cb.checked = false; });
         }
-
-        // ===== Enroll selected =====
         function startSelectedEnrollment() {
             if (isWorkflowRunning()) {
                 alert('Another workflow is already running. Stop it before starting a new one.');
                 return;
             }
-            const email = document.getElementById("email").value;
-            const password = document.getElementById("password").value;
-            const student_id = document.getElementById("student_id").value;
-            const promo_code = document.getElementById("promo_code").value;
-            const complete_transaction = document.getElementById("complete_transaction").checked;
-            const send_email = document.getElementById("send_email").checked;
-            const deep_debug = document.getElementById("deep_debug").checked;
+            const config = readConfig();
+            const { email, password, student_id } = config;
 
-            saveConfigToEnv();
+            saveConfigToEnv(config);
 
             if (!email || !password || !student_id) {
                 alert("Please fill in Email, Password, and Student ID in the Configuration sidebar first.");
@@ -1497,10 +1463,7 @@
 
             activeWs.onopen = function() {
                 activeWs.send(JSON.stringify({
-                    email, password, student_id, promo_code,
-                    complete_transaction,
-                    send_email,
-                    deep_debug,
+                    ...config,
                     selected_classes: selected
                 }));
             };
