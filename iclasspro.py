@@ -9,28 +9,24 @@ import argparse
 import json
 import logging
 import os
-import re
 import sys
 import smtplib
 from typing import Any, Optional
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from urllib.parse import quote, urlparse
 
 import requests
 
 from dotenv import load_dotenv
 
-WEEK_DAYS = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-]
-DAY_TO_QUERY_INDEX = {name.lower(): idx for idx, name in enumerate(WEEK_DAYS, start=1)}
+from iclasspro_catalog import (
+    _default_portal_slug,
+    _open_api_fetch_classes_all,
+    _open_row_to_discovery,
+)
+from iclasspro_jwt import enroll
+
 logger = logging.getLogger(__name__)
 
 
@@ -109,109 +105,6 @@ def send_log_email(
 
     except Exception as e:
         logger.error(f"Failed to send log email: {e}")
-
-
-OPEN_API_BASE = "https://app.iclasspro.com/api/open/v1"
-
-_PLAIN_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(am|pm)", re.IGNORECASE)
-_OPEN_PLAIN_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*([AP]M)$", re.IGNORECASE)
-
-
-def _default_portal_slug() -> str:
-    env_portal = (os.getenv("ICLASS_PORTAL") or "").strip()
-    if env_portal:
-        return env_portal
-    base = (os.getenv("ICLASS_BASE_URL") or "").strip()
-    if base:
-        try:
-            path = urlparse(base).path.strip("/")
-            if path:
-                return path.split("/")[0]
-        except Exception:
-            pass
-    return "scaq"
-
-
-def _http_normalize_schedule_time(raw: str) -> str:
-    raw = raw.strip().lower().replace(" ", "")
-    m = _PLAIN_TIME_RE.match(raw)
-    if m:
-        h, mn, period = int(m.group(1)), m.group(2), m.group(3).lower()
-        return f"{h}:{mn}{period}"
-    if ":" in raw and len(raw) == 5:
-        h_str, mn = raw.split(":")
-        h = int(h_str)
-        period = "am" if h < 12 else "pm"
-        if h == 0:
-            h = 12
-        elif h > 12:
-            h -= 12
-        return f"{h}:{mn}{period}"
-    return raw
-
-
-def _normalize_open_time(raw: str) -> str:
-    raw = (raw or "").strip()
-    m = _OPEN_PLAIN_TIME_RE.match(raw.replace(" ", ""))
-    if m:
-        h, mn, ap = int(m.group(1)), m.group(2), m.group(3).lower()
-        return f"{h}:{mn}{ap}"
-    return _http_normalize_schedule_time(raw)
-
-
-def _open_api_fetch_classes_all(org_slug: str) -> list:
-    slug = org_slug.strip().strip("/")
-    url = f"{OPEN_API_BASE}/{slug}/classes"
-    out: list = []
-    page = 1
-    limit = 80
-    while True:
-        resp = requests.get(url, params={"limit": limit, "page": page}, timeout=45)
-        resp.raise_for_status()
-        body = resp.json()
-        rows = body.get("data") or []
-        out.extend(rows)
-        total = int(body.get("totalRecords") or 0)
-        if not rows or page * limit >= total:
-            break
-        page += 1
-    return out
-
-
-def _open_row_to_discovery(row: dict, portal_slug: str, student_id: int) -> dict:
-    name = (row.get("name") or "").strip()
-    sched_list = row.get("schedule") or []
-    sched = sched_list[0] if sched_list else {}
-    day_num = int(sched.get("dayNumber") or 0)
-    day_name = WEEK_DAYS[day_num - 1] if 1 <= day_num <= 7 else ""
-    time_str = _normalize_open_time(str(sched.get("startTime") or ""))
-
-    location = ""
-    colon = name.find(":")
-    if colon > 0:
-        location = name[:colon].strip()
-
-    instructors = row.get("instructors") or []
-    instructor = str(instructors[0]).strip() if instructors else ""
-
-    cid = row.get("id")
-    filters_json = json.dumps({"students": str(student_id), "days": str(day_num)})
-    base = f"https://portal.iclasspro.com/{portal_slug.strip('/').strip()}/"
-    class_url = ""
-    if cid is not None:
-        class_url = (
-            f"{base.rstrip('/')}/class-details/{cid}"
-            f"?selectedStudents={student_id}&filters={quote(filters_json)}"
-        )
-
-    return {
-        "name": name,
-        "Location": location,
-        "Day": day_name,
-        "Time": time_str,
-        "url": class_url,
-        "Instructor": instructor,
-    }
 
 
 def scrape_classes_open(
@@ -296,6 +189,178 @@ def open_api_discovery_cli(args: argparse.Namespace) -> int:
     return 0
 
 
+def _setup_enrollment_logging(log_file: str = "iclasspro.log") -> None:
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    formatter = logging.Formatter(
+        "%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
+    )
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
+    file_handler = logging.FileHandler(log_file, mode="w")
+    file_handler.setFormatter(formatter)
+    root_logger.addHandler(file_handler)
+    stream_handler = logging.StreamHandler(sys.stdout)
+    stream_handler.setFormatter(formatter)
+    root_logger.addHandler(stream_handler)
+
+
+def _api_summary_to_report_rows(summary: list) -> list:
+    return [
+        {
+            "class": {
+                "day": row.get("day", ""),
+                "time": row.get("time", ""),
+                "location": row.get("location", ""),
+            },
+            "status": row.get("status", "Unknown"),
+            "error": row.get("details", "") if row.get("status") != "Success" else "",
+        }
+        for row in summary
+    ]
+
+
+def _finalize_api_enrollment_run(
+    args: argparse.Namespace,
+    summary: list,
+    *,
+    run_started_at: str,
+    main_exception: Optional[Exception] = None,
+    log_file: str = "iclasspro.log",
+) -> None:
+    summary_data = _api_summary_to_report_rows(summary)
+    report_path = getattr(args, "report_path", None) or os.getenv(
+        "ICLASS_RUN_REPORT", "run_report.json"
+    )
+    try:
+        counts = {
+            "total": len(summary_data),
+            "success": sum(1 for r in summary_data if r.get("status") == "Success"),
+            "skipped": sum(1 for r in summary_data if r.get("status") == "Skipped"),
+            "failed": sum(1 for r in summary_data if r.get("status") == "Failed"),
+        }
+        report = {
+            "mode": "enrollment",
+            "driver": "api",
+            "started_at": run_started_at,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "base_url": getattr(args, "base_url", None),
+            "schedule_path": getattr(args, "schedule", None),
+            "complete_transaction": (args.complete_transaction and not args.dry_run),
+            "summary": counts,
+            "results": summary_data,
+            "critical_error": str(main_exception) if main_exception else None,
+        }
+        with open(report_path, "w", encoding="utf-8") as rf:
+            json.dump(report, rf, indent=2)
+        logger.info("Run report written to %s.", report_path)
+    except Exception as report_err:
+        logger.warning("Failed to write run report: %s", report_err)
+
+    if getattr(args, "send_email", False):
+        logger.info("Email sending is enabled. Checking credentials...")
+        to_addr = args.email
+        from_addr = args.email
+        app_password = os.getenv("ICLASS_EMAIL_APP_PASSWORD")
+        smtp_server = os.getenv("ICLASS_SMTP_SERVER")
+        smtp_port = int(os.getenv("ICLASS_SMTP_PORT", "587"))
+        if all([to_addr, from_addr, app_password, smtp_server]):
+            send_log_email(
+                log_file,
+                to_addr,
+                from_addr,
+                app_password,
+                smtp_server,
+                smtp_port,
+                summary_data=summary_data,
+            )
+        else:
+            logger.warning(
+                "Cannot send log email. Missing one or more required environment variables."
+            )
+
+
+def run_enrollment_cli(args: argparse.Namespace) -> int:
+    if not all([args.email, args.password, args.student_id]):
+        logger.error(
+            "Missing required environment variables or arguments: "
+            "ICLASS_EMAIL, ICLASS_PASSWORD, ICLASS_STUDENT_ID"
+        )
+        return 1
+    if not args.schedule:
+        logger.error("--schedule required for enrollment.")
+        return 1
+
+    log_file = "iclasspro.log"
+    _setup_enrollment_logging(log_file)
+
+    run_started_at = datetime.now(timezone.utc).isoformat()
+    logger.info("Starting iClassPro API enrollment for email: %s", args.email)
+    logger.info("Student ID: %s", args.student_id)
+    logger.info(
+        "Send email enabled (effective): %s", bool(getattr(args, "send_email", False))
+    )
+
+    portal_slug = args.portal or _default_portal_slug()
+    summary: list = []
+    main_exception: Optional[Exception] = None
+    exit_code = 1
+
+    try:
+        student_id = int(args.student_id)
+        with open(args.schedule, encoding="utf-8") as fh:
+            schedule = json.load(fh)
+
+        effective_complete = args.complete_transaction and not args.dry_run
+        if args.dry_run and args.complete_transaction:
+            logger.info("Dry-run flag enabled; overriding complete-transaction.")
+
+        summary, checkout_result = enroll(
+            schedule,
+            email=args.email,
+            password=args.password,
+            student_id=student_id,
+            portal=portal_slug,
+            promo_code=args.promo_code,
+            complete_transaction=effective_complete,
+        )
+
+        print("\n=== Enrollment Run Report ===")
+        for row in summary:
+            icon = {"Success": "\u2714", "Skipped": "\u27f3", "Failed": "\u2718"}.get(
+                row.get("status"), "?"
+            )
+            print(f"  {icon} [{row.get('status', '?'):8s}] {row.get('label', '')}")
+            if row.get("details") and row.get("status") != "Success":
+                print(f"             {row['details']}")
+
+        if checkout_result is not None:
+            print("\n=== Checkout ===")
+            print(json.dumps(checkout_result, indent=2, default=str)[:2000])
+
+        failed = sum(1 for r in summary if r.get("status") == "Failed")
+        print(
+            f"\nSummary: "
+            f"{sum(1 for r in summary if r.get('status') == 'Success')} added, "
+            f"{sum(1 for r in summary if r.get('status') == 'Skipped')} skipped, "
+            f"{failed} failed."
+        )
+        exit_code = 0 if failed == 0 else 1
+    except Exception as exc:
+        main_exception = exc
+        logger.critical("A critical error occurred: %s", exc)
+    finally:
+        _finalize_api_enrollment_run(
+            args,
+            summary,
+            run_started_at=run_started_at,
+            main_exception=main_exception,
+            log_file=log_file,
+        )
+
+    return exit_code
+
+
 def main():
     load_dotenv()
     parser = argparse.ArgumentParser(description="iClassPro Enrollment Bot")
@@ -304,13 +369,13 @@ def main():
         "--portal",
         type=str,
         default=os.getenv("ICLASS_PORTAL"),
-        help="Org slug for Open API discovery (--scrape); optional if ICLASS_BASE_URL is set.",
+        help="Organization slug for discovery and enrollment (default: scaq).",
     )
     parser.add_argument(
         "--base-url",
         type=str,
         default=os.getenv("ICLASS_BASE_URL", "https://portal.iclasspro.com/scaq/"),
-        help="Portal base URL",
+        help="Portal base URL recorded in the enrollment report.",
     )
     parser.add_argument(
         "--scrape",
@@ -398,9 +463,7 @@ def main():
     if args.scrape:
         return open_api_discovery_cli(args)
 
-    from iclasspro_jwt import run_api_enrollment
-
-    return run_api_enrollment(args)
+    return run_enrollment_cli(args)
 
 
 if __name__ == "__main__":
