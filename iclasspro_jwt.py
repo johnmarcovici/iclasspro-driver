@@ -139,13 +139,7 @@ class IClassProAPIClient:
                 msg = _api_message(body, resp.text)
             except ValueError:
                 msg = resp.text or resp.reason
-            hint = ""
-            if resp.status_code == 500 and "account" in payload:
-                hint = (
-                    " (If credentials work in the browser, prefer "
-                    "ICLASS_ENROLLMENT_DRIVER=playwright or hybrid.)"
-                )
-            raise RuntimeError(f"Login failed ({resp.status_code}): {msg}{hint}") from None
+            raise RuntimeError(f"Login failed ({resp.status_code}): {msg}") from None
 
         body = resp.json()
         if isinstance(body, dict) and body.get("hasErrors"):
@@ -702,7 +696,7 @@ def clear_cart_before_enrollment(
     portal: Optional[str] = None,
     schedule: Optional[list] = None,
 ) -> None:
-    """Log in via JWT and empty the cart before Playwright or API enrollment."""
+    """Log in via JWT and empty the cart before API enrollment."""
     portal_slug = (portal or "").strip() or _default_portal_slug()
     client = IClassProAPIClient(email, password, portal_slug)
     try:
@@ -855,7 +849,7 @@ def _finalize_api_enrollment_run(
 
 
 def run_api_enrollment(args: argparse.Namespace) -> int:
-    """JWT enrollment entry (called from ``iclasspro.py --driver api``)."""
+    """JWT enrollment entry (called from ``iclasspro.py``)."""
     if not all([args.email, args.password, args.student_id]):
         logger.error(
             "Missing required environment variables or arguments: "
@@ -907,10 +901,6 @@ def run_api_enrollment(args: argparse.Namespace) -> int:
             client.login()
         except Exception as exc:
             logger.error("Login failed: %s", exc)
-            logger.error(
-                "Use Playwright for enrollment if JWT login fails: "
-                "ICLASS_ENROLLMENT_DRIVER=playwright in .env or the dashboard driver dropdown."
-            )
             return 1
 
         clear_cart_before_enrollment(

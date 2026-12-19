@@ -24,9 +24,8 @@ This document outlines the steps required to transition the current single-user 
 - Replace fixed temporary files (`schedules/tmp/web_schedule.json`) with unique, per-execution identifiers (e.g., `web_schedule_UUID.json`).
 - Ensure the backend cleans up these files immediately after the script finishes.
 
-## 4. Resource Management (The Browser Problem)
-- Playwright consumes significant RAM.
-- Implement a task queue (like Celery or a simple asyncio Queue) to limit concurrent browser instances.
+## 4. Resource Management
+- Use a task queue to limit concurrent enrollment runs.
 - Or, utilize Google Cloud Run's auto-scaling to spin up isolated containers for each execution.
 
 ## 5. Security

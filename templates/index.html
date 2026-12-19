@@ -429,16 +429,6 @@
                         Promo Code (optional)
                         <input type="text" id="promo_code" value="{{ promo_code }}">
                     </label>
-                    <label>
-                        Enrollment driver
-                        <select id="enrollment_driver" style="width:100%; margin-top:0.25rem;">
-                            <option value="api" {% if enrollment_driver == 'api' %}selected{% endif %}>HTTP API (JWT — default)</option>
-                            <option value="playwright" {% if enrollment_driver == 'playwright' %}selected{% endif %}>Playwright (browser — fallback)</option>
-                        </select>
-                    </label>
-                    <small style="color: var(--muted-color); font-size: 0.8rem;">
-                        HTTP API is the default. Use Playwright only if JWT login fails.
-                    </small>
                     <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.4rem;">
                         <input type="checkbox" id="complete_transaction" {% if complete_transaction %}checked{% endif %} style="width:1.1rem; height:1.1rem; margin:0; cursor:pointer;">
                         <span style="font-size: 0.9rem;">Complete Transaction</span>
@@ -452,10 +442,10 @@
                     </label>
                     <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.3rem;">
                         <input type="checkbox" id="deep_debug" {% if deep_debug %}checked{% endif %} style="width:1.1rem; height:1.1rem; margin:0; cursor:pointer;">
-                        <span style="font-size: 0.9rem;">Deep debugging (save debug artifacts)</span>
+                        <span style="font-size: 0.9rem;">Debug logging</span>
                     </label>
                     <small style="color: var(--muted-color); font-size: 0.8rem;">
-                        Use deep debugging only when troubleshooting failures; it writes extra DOM/screenshot/debug files.
+                        Show extra details during class discovery.
                     </small>
                 </div>
             </details>
@@ -1150,8 +1140,7 @@
                     promo_code: document.getElementById('promo_code').value,
                     complete_transaction: document.getElementById('complete_transaction').checked,
                     send_email: document.getElementById('send_email').checked,
-                    deep_debug: document.getElementById('deep_debug').checked,
-                    enrollment_driver: document.getElementById('enrollment_driver').value
+                    deep_debug: document.getElementById('deep_debug').checked
                 })
             }).catch(err => console.error('Could not save config to .env:', err));
         }
@@ -1195,12 +1184,6 @@
                 });
             });
 
-            const enrollmentDriver = document.getElementById('enrollment_driver');
-            if (enrollmentDriver) {
-                enrollmentDriver.addEventListener('change', function() {
-                    saveConfigToEnv();
-                });
-            }
         }
 
         // ===== Manual: run schedule =====
@@ -1216,7 +1199,6 @@
             const complete_transaction = document.getElementById("complete_transaction").checked;
             const send_email = document.getElementById("send_email").checked;
             const deep_debug = document.getElementById("deep_debug").checked;
-            const enrollment_driver = document.getElementById("enrollment_driver").value;
             const schedule = getScheduleData();
             const schedulePayload = schedule.map(({ Location, Day, Time }) => ({ Location, Day, Time }));
 
@@ -1246,7 +1228,6 @@
                     complete_transaction,
                     send_email,
                     deep_debug,
-                    enrollment_driver,
                     schedule: schedulePayload
                 }));
             };
@@ -1487,7 +1468,6 @@
             const complete_transaction = document.getElementById("complete_transaction").checked;
             const send_email = document.getElementById("send_email").checked;
             const deep_debug = document.getElementById("deep_debug").checked;
-            const enrollment_driver = document.getElementById("enrollment_driver").value;
 
             saveConfigToEnv();
 
@@ -1521,7 +1501,6 @@
                     complete_transaction,
                     send_email,
                     deep_debug,
-                    enrollment_driver,
                     selected_classes: selected
                 }));
             };
