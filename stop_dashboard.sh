@@ -1,5 +1,4 @@
 #!/bin/bash
-# Stop the iClassPro Enrollment Web Dashboard if it is running.
 
 cd "$(dirname "$0")"
 
